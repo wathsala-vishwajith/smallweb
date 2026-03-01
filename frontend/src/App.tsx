@@ -289,7 +289,6 @@ function getPromptAPI(): PromptAPI | undefined {
   const aiGlobal = globalThis as Record<string, unknown>
   const languageModelAPI = aiGlobal.LanguageModel as PromptAPI | undefined
   if (languageModelAPI) {
-    console.log('[SmallWeb AI] Prompt API found at globalThis.LanguageModel')
     return languageModelAPI
   }
 
@@ -297,7 +296,6 @@ function getPromptAPI(): PromptAPI | undefined {
     | { languageModel?: PromptAPI }
     | undefined
   if (aiNamespace?.languageModel) {
-    console.log('[SmallWeb AI] Prompt API found at globalThis.ai.languageModel')
     return aiNamespace.languageModel
   }
 
@@ -309,7 +307,6 @@ function getSummarizerAPI(): SummarizerAPI | undefined {
   const aiGlobal = globalThis as Record<string, unknown>
   const summarizerAPI = aiGlobal.Summarizer as SummarizerAPI | undefined
   if (summarizerAPI) {
-    console.log('[SmallWeb AI] Summarizer API found at globalThis.Summarizer')
     return summarizerAPI
   }
 
@@ -317,7 +314,6 @@ function getSummarizerAPI(): SummarizerAPI | undefined {
     | { summarizer?: SummarizerAPI }
     | undefined
   if (aiNamespace?.summarizer) {
-    console.log('[SmallWeb AI] Summarizer API found at globalThis.ai.summarizer')
     return aiNamespace.summarizer
   }
 
@@ -337,7 +333,6 @@ async function getBuiltInAIAvailability(): Promise<BuiltInAIAvailability> {
       try {
         const raw = await summarizerAPI.availability()
         summarizer = normalizeAvailabilityState(raw)
-        console.log(`[SmallWeb AI] Summarizer availability: raw="${String(raw)}" → normalized="${summarizer}"`)
       } catch (err) {
         summarizer = 'unavailable'
         console.error('[SmallWeb AI] summarizerAPI.availability() threw:', err)
@@ -352,7 +347,6 @@ async function getBuiltInAIAvailability(): Promise<BuiltInAIAvailability> {
       try {
         const raw = await languageModelAPI.availability()
         prompt = normalizeAvailabilityState(raw)
-        console.log(`[SmallWeb AI] Prompt API availability: raw="${String(raw)}" → normalized="${prompt}"`)
       } catch (err) {
         prompt = 'unavailable'
         console.error('[SmallWeb AI] languageModelAPI.availability() threw:', err)
@@ -362,7 +356,6 @@ async function getBuiltInAIAvailability(): Promise<BuiltInAIAvailability> {
     }
   }
 
-  console.log(`[SmallWeb AI] Availability result: prompt="${prompt}", summarizer="${summarizer}"`)
   return { prompt, summarizer }
 }
 
@@ -416,7 +409,6 @@ async function categorizeDomainWithAI(
   ].join('\n')
 
   console.groupCollapsed(`[SmallWeb AI] Categorizing: ${domain}`)
-  console.log('Prompt:\n', prompt)
 
   let session: PromptSession
   try {
@@ -429,7 +421,6 @@ async function categorizeDomainWithAI(
 
   try {
     const raw = await session.prompt(prompt)
-    console.log('Raw response:\n', raw)
 
     const parsed = extractFirstJSONObject(raw) as
       | { category?: unknown; techTopics?: unknown; whyLabel?: unknown }
@@ -442,7 +433,6 @@ async function categorizeDomainWithAI(
           ? normalizeAIText(parsed.whyLabel, 260)
           : 'AI-inferred from recent titles and summaries.'
 
-      console.log('Result (JSON path): category=%s techTopics=%o', parsed.category, techTopics)
       console.groupEnd()
       return {
         category: parsed.category,
@@ -471,7 +461,6 @@ async function categorizeDomainWithAI(
       ? normalizeAIText(whyMatch[1], 260)
       : normalizeAIText(raw, 260)
 
-    console.log('Result (text-fallback path): category=%s techTopics=%o', category, looseTopics)
     console.groupEnd()
     return {
       category,
@@ -683,8 +672,6 @@ async function buildProfilesByDomainWithAI(entries: FeedEntry[]): Promise<Domain
     availability.summarizer === 'downloadable' ||
     availability.summarizer === 'downloading'
 
-  console.log(`[SmallWeb AI] buildProfilesByDomainWithAI: ${grouped.size} domains. canCategorizeWithAI=${canCategorizeWithAI} (prompt="${availability.prompt}"), canSummarizeWithAI=${canSummarizeWithAI} (summarizer="${availability.summarizer}")`)
-
   const profiles = new Map<string, BlogProfile>()
   let categorizedByAI = 0
 
@@ -710,7 +697,6 @@ async function buildProfilesByDomainWithAI(entries: FeedEntry[]): Promise<Domain
             ),
             whyLabel: `AI category inference: ${aiCategoryResult.whyLabel}`,
           }
-          console.log(`[SmallWeb AI] ${domain} → AI category: ${aiCategoryResult.category}`)
         } else {
           usedFallback = true
           profile = addFallbackReason(
@@ -733,7 +719,6 @@ async function buildProfilesByDomainWithAI(entries: FeedEntry[]): Promise<Domain
         localProfile,
         `local keyword classifier (AI categorizer unavailable; prompt availability=${availability.prompt})`,
       )
-      console.log(`[SmallWeb AI] ${domain} → skipped (AI unavailable); local fallback category: ${localProfile.category}`)
     }
 
     if (!canSummarizeWithAI && !usedFallback) {
