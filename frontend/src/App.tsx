@@ -51,6 +51,25 @@ type EnrichedFeedEntry = FeedEntry & {
   blogProfile: BlogProfile
 }
 
+type DomainSignal = {
+  titles: string[]
+  summaries: string[]
+}
+
+type AICapabilityState = 'available' | 'downloadable' | 'unavailable'
+
+type BuiltInAIAvailability = {
+  prompt: AICapabilityState
+  summarizer: AICapabilityState
+}
+
+type AIEnrichmentStatus = 'ai-enriched' | 'partially-enriched' | 'fallback-only'
+
+type DomainProfilesResult = {
+  profiles: Map<string, BlogProfile>
+  enrichmentStatus: AIEnrichmentStatus
+}
+
 const FEED_PUBLIC_URL = 'https://kagi.com/api/v1/smallweb/feed/'
 const FEED_API_PATH = '/api/smallweb/feed'
 
@@ -116,6 +135,21 @@ const TECH_TOPIC_KEYWORDS: Record<string, string[]> = {
   data: ['data', 'database', 'sql', 'analytics', 'warehouse', 'etl'],
 }
 
+const AI_SIGNAL_TITLE_LIMIT = 5
+const AI_SIGNAL_SUMMARY_LIMIT = 5
+const VALID_CATEGORIES: BlogCategory[] = ['tech', 'personal', 'news', 'design', 'business', 'other']
+const VALID_TECH_TOPICS = Object.keys(TECH_TOPIC_KEYWORDS)
+const ENRICHMENT_STATUS_LABELS: Record<AIEnrichmentStatus, string> = {
+  'ai-enriched': 'AI Enriched',
+  'partially-enriched': 'Partially AI',
+  'fallback-only': 'Fallback Only',
+}
+const ENRICHMENT_STATUS_COLORS: Record<AIEnrichmentStatus, string> = {
+  'ai-enriched': 'success',
+  'partially-enriched': 'processing',
+  'fallback-only': 'default',
+}
+
 function extractTextContent(value: string): string {
   const html = new DOMParser().parseFromString(value, 'text/html')
   const text = html.body.textContent ?? ''
@@ -143,6 +177,213 @@ function collectKeywordMatches(signal: string, keywords: string[]): string[] {
     }
   }
   return matched
+}
+
+function isValidCategory(value: unknown): value is BlogCategory {
+  return typeof value === 'string' && VALID_CATEGORIES.includes(value as BlogCategory)
+}
+
+function normalizeTechTopics(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+
+  const topics = value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim().toLowerCase())
+    .filter((item) => VALID_TECH_TOPICS.includes(item))
+
+  return Array.from(new Set(topics)).slice(0, 3)
+}
+
+function collectSignalsByDomain(entries: FeedEntry[]): Map<string, DomainSignal> {
+  const grouped = new Map<string, DomainSignal>()
+
+  for (const entry of entries) {
+    const domain = getDomainFromLink(entry.link)
+    const existing = grouped.get(domain) ?? { titles: [], summaries: [] }
+    existing.titles.push(entry.title)
+    existing.summaries.push(extractTextContent(entry.summary))
+    grouped.set(domain, existing)
+  }
+
+  return grouped
+}
+
+function buildDomainSignalText(domain: string, signal: DomainSignal): string {
+  const titles = signal.titles.slice(0, AI_SIGNAL_TITLE_LIMIT).join('\n- ')
+  const summaries = signal.summaries.slice(0, AI_SIGNAL_SUMMARY_LIMIT).join('\n- ')
+
+  return [
+    `Domain: ${domain}`,
+    '',
+    'Recent titles:',
+    `- ${titles || 'N/A'}`,
+    '',
+    'Recent summaries:',
+    `- ${summaries || 'N/A'}`,
+  ].join('\n')
+}
+
+function addFallbackReason(profile: BlogProfile, reason: string): BlogProfile {
+  return {
+    ...profile,
+    whyLabel: `${profile.whyLabel} • Fallback: ${reason}`,
+  }
+}
+
+function normalizeAIText(text: string, maxLength = 420): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, maxLength)
+}
+
+async function getBuiltInAIAvailability(): Promise<BuiltInAIAvailability> {
+  const aiGlobal = globalThis as Record<string, unknown>
+  const summarizerAPI = aiGlobal.Summarizer as
+    | { availability?: () => Promise<AICapabilityState> }
+    | undefined
+  const languageModelAPI = aiGlobal.LanguageModel as
+    | { availability?: () => Promise<AICapabilityState> }
+    | undefined
+
+  let summarizer: AICapabilityState = 'unavailable'
+  let prompt: AICapabilityState = 'unavailable'
+
+  if (summarizerAPI && typeof summarizerAPI.availability === 'function') {
+    try {
+      const value = await summarizerAPI.availability()
+      summarizer = value === 'available' || value === 'downloadable' ? value : 'unavailable'
+    } catch {
+      summarizer = 'unavailable'
+    }
+  }
+
+  if (languageModelAPI && typeof languageModelAPI.availability === 'function') {
+    try {
+      const value = await languageModelAPI.availability()
+      prompt = value === 'available' || value === 'downloadable' ? value : 'unavailable'
+    } catch {
+      prompt = 'unavailable'
+    }
+  }
+
+  return { prompt, summarizer }
+}
+
+function extractFirstJSONObject(payload: string): unknown {
+  const trimmed = payload.trim()
+  if (!trimmed) return null
+
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    const firstBrace = trimmed.indexOf('{')
+    const lastBrace = trimmed.lastIndexOf('}')
+    if (firstBrace < 0 || lastBrace < firstBrace) {
+      return null
+    }
+    try {
+      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1))
+    } catch {
+      return null
+    }
+  }
+}
+
+async function categorizeDomainWithAI(
+  domain: string,
+  signal: DomainSignal,
+): Promise<Pick<BlogProfile, 'category' | 'techTopics' | 'whyLabel'> | null> {
+  const aiGlobal = globalThis as Record<string, unknown>
+  const languageModelAPI = aiGlobal.LanguageModel as
+    | { create?: (options?: Record<string, unknown>) => Promise<{ prompt: (input: string) => Promise<string>; destroy?: () => void }> }
+    | undefined
+
+  if (!languageModelAPI || typeof languageModelAPI.create !== 'function') {
+    return null
+  }
+
+  const signalText = buildDomainSignalText(domain, signal)
+  const prompt = [
+    'Classify this blog domain into one category:',
+    'tech, personal, news, design, business, other.',
+    'If category is tech, include up to 3 techTopics from: web dev, ai/ml, programming, security, devops, data.',
+    'Return only strict JSON with keys: category, techTopics, whyLabel.',
+    'whyLabel should mention evidence from titles/summaries.',
+    '',
+    signalText,
+  ].join('\n')
+
+  const session = await languageModelAPI.create({ temperature: 0 })
+  try {
+    const raw = await session.prompt(prompt)
+    const parsed = extractFirstJSONObject(raw) as
+      | { category?: unknown; techTopics?: unknown; whyLabel?: unknown }
+      | null
+    if (!parsed || !isValidCategory(parsed.category)) {
+      return null
+    }
+
+    const techTopics = parsed.category === 'tech' ? normalizeTechTopics(parsed.techTopics) : []
+    const whyLabel =
+      typeof parsed.whyLabel === 'string' && parsed.whyLabel.trim()
+        ? normalizeAIText(parsed.whyLabel, 260)
+        : 'AI-inferred from recent titles and summaries.'
+
+    return {
+      category: parsed.category,
+      techTopics,
+      whyLabel,
+    }
+  } finally {
+    if (typeof session.destroy === 'function') {
+      session.destroy()
+    }
+  }
+}
+
+async function summarizeDomainWithAI(
+  domain: string,
+  signal: DomainSignal,
+  category: BlogCategory,
+  techTopics: string[],
+): Promise<string | null> {
+  const aiGlobal = globalThis as Record<string, unknown>
+  const summarizerAPI = aiGlobal.Summarizer as
+    | {
+        create?: (options?: Record<string, unknown>) => Promise<{
+          summarize: (input: string, options?: Record<string, unknown>) => Promise<string>
+          destroy?: () => void
+        }>
+      }
+    | undefined
+
+  if (!summarizerAPI || typeof summarizerAPI.create !== 'function') {
+    return null
+  }
+
+  const domainSignalText = buildDomainSignalText(domain, signal)
+  const context = [
+    `Category: ${category}.`,
+    techTopics.length > 0 ? `Tech topics: ${techTopics.join(', ')}.` : 'No specific tech topics.',
+    'Create one concise paragraph about what this blog generally posts about.',
+  ].join(' ')
+
+  const summarizer = await summarizerAPI.create({
+    type: 'tldr',
+    format: 'plain-text',
+    length: 'medium',
+    sharedContext: 'Summarize a blog domain profile from feed titles and summaries.',
+  })
+
+  try {
+    const summary = await summarizer.summarize(domainSignalText, { context })
+    const normalized = normalizeAIText(summary)
+    return normalized || null
+  } finally {
+    if (typeof summarizer.destroy === 'function') {
+      summarizer.destroy()
+    }
+  }
 }
 
 function createFallbackProfile(domain: string): BlogProfile {
@@ -283,15 +524,7 @@ function classifyDomain(
 }
 
 function buildProfilesByDomain(entries: FeedEntry[]): Map<string, BlogProfile> {
-  const grouped = new Map<string, { titles: string[]; summaries: string[] }>()
-
-  for (const entry of entries) {
-    const domain = getDomainFromLink(entry.link)
-    const existing = grouped.get(domain) ?? { titles: [], summaries: [] }
-    existing.titles.push(entry.title)
-    existing.summaries.push(extractTextContent(entry.summary))
-    grouped.set(domain, existing)
-  }
+  const grouped = collectSignalsByDomain(entries)
 
   const profiles = new Map<string, BlogProfile>()
   for (const [domain, signal] of grouped.entries()) {
@@ -299,6 +532,96 @@ function buildProfilesByDomain(entries: FeedEntry[]): Map<string, BlogProfile> {
   }
 
   return profiles
+}
+
+async function buildProfilesByDomainWithAI(entries: FeedEntry[]): Promise<DomainProfilesResult> {
+  const grouped = collectSignalsByDomain(entries)
+  const localProfiles = buildProfilesByDomain(entries)
+  const availability = await getBuiltInAIAvailability()
+  const canCategorizeWithAI = availability.prompt === 'available'
+  const canSummarizeWithAI = availability.summarizer === 'available'
+
+  const profiles = new Map<string, BlogProfile>()
+  let categorizedByAI = 0
+  let summarizedByAI = 0
+
+  for (const [domain, signal] of grouped.entries()) {
+    const localProfile =
+      localProfiles.get(domain) ?? createFallbackProfile(domain)
+    let profile: BlogProfile = localProfile
+    let usedFallback = false
+
+    if (canCategorizeWithAI) {
+      try {
+        const aiCategoryResult = await categorizeDomainWithAI(domain, signal)
+        if (aiCategoryResult) {
+          categorizedByAI += 1
+          profile = {
+            domain,
+            category: aiCategoryResult.category,
+            techTopics: aiCategoryResult.techTopics,
+            overviewParagraph: generateOverviewParagraph(
+              domain,
+              aiCategoryResult.category,
+              aiCategoryResult.techTopics,
+            ),
+            whyLabel: `AI category inference: ${aiCategoryResult.whyLabel}`,
+          }
+        } else {
+          usedFallback = true
+          profile = addFallbackReason(localProfile, 'local keyword classifier (AI categorizer returned invalid output)')
+        }
+      } catch {
+        usedFallback = true
+        profile = addFallbackReason(localProfile, 'local keyword classifier (AI categorizer failed)')
+      }
+    } else {
+      usedFallback = true
+      profile = addFallbackReason(localProfile, 'local keyword classifier (AI categorizer unavailable)')
+    }
+
+    if (canSummarizeWithAI) {
+      try {
+        const summary = await summarizeDomainWithAI(domain, signal, profile.category, profile.techTopics)
+        if (summary) {
+          summarizedByAI += 1
+          profile = {
+            ...profile,
+            overviewParagraph: summary,
+            whyLabel: `${profile.whyLabel} • Overview from Chrome Summarizer API`,
+          }
+        } else {
+          profile = {
+            ...profile,
+            whyLabel: `${profile.whyLabel} • Overview fallback: local paragraph generator`,
+          }
+        }
+      } catch {
+        profile = {
+          ...profile,
+          whyLabel: `${profile.whyLabel} • Overview fallback: local paragraph generator`,
+        }
+      }
+    } else if (!usedFallback) {
+      profile = {
+        ...profile,
+        whyLabel: `${profile.whyLabel} • Overview fallback: local paragraph generator (AI summarizer unavailable)`,
+      }
+    }
+
+    profiles.set(domain, profile)
+  }
+
+  const domainCount = grouped.size
+  const aiHits = categorizedByAI + summarizedByAI
+  let enrichmentStatus: AIEnrichmentStatus = 'fallback-only'
+
+  if (aiHits > 0) {
+    const maxHits = domainCount * 2
+    enrichmentStatus = aiHits === maxHits ? 'ai-enriched' : 'partially-enriched'
+  }
+
+  return { profiles, enrichmentStatus }
 }
 
 function formatDate(dateString: string): string {
@@ -319,6 +642,7 @@ function App() {
   const [entries, setEntries] = useState<EnrichedFeedEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [enrichmentStatus, setEnrichmentStatus] = useState<AIEnrichmentStatus>('fallback-only')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -334,7 +658,8 @@ function App() {
         }
 
         const data = (await response.json()) as FeedResponse
-        const profilesByDomain = buildProfilesByDomain(data.entries)
+        const result = await buildProfilesByDomainWithAI(data.entries)
+        const profilesByDomain = result.profiles
         const parsedEntries = data.entries.map((entry) => {
           const domain = getDomainFromLink(entry.link)
           const blogProfile = profilesByDomain.get(domain) ?? createFallbackProfile(domain)
@@ -346,6 +671,7 @@ function App() {
           }
         })
         setEntries(parsedEntries)
+        setEnrichmentStatus(result.enrichmentStatus)
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
           return
@@ -370,9 +696,26 @@ function App() {
   return (
     <Layout className="app-layout">
       <Header className="app-header">
-        <Title level={3} className="app-title">
-          Small Web Digest
-        </Title>
+        <Space size={12} className="app-header-content">
+          <Title level={3} className="app-title">
+            Small Web Digest
+          </Title>
+          <Tooltip
+            title={
+              loading
+                ? 'Checking Chrome Built-in AI availability.'
+                : enrichmentStatus === 'ai-enriched'
+                  ? 'Category and overview were generated with Chrome Built-in AI.'
+                  : enrichmentStatus === 'partially-enriched'
+                    ? 'Some domains used Chrome Built-in AI; others used local fallback.'
+                    : 'Chrome Built-in AI was unavailable, so local fallback was used.'
+            }
+          >
+            <Tag color={loading ? 'processing' : ENRICHMENT_STATUS_COLORS[enrichmentStatus]}>
+              {loading ? 'Checking AI' : ENRICHMENT_STATUS_LABELS[enrichmentStatus]}
+            </Tag>
+          </Tooltip>
+        </Space>
       </Header>
 
       <Content className="app-content">
