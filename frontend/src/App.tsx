@@ -68,6 +68,7 @@ type AIEnrichmentStatus = 'ai-enriched' | 'partially-enriched' | 'fallback-only'
 type DomainProfilesResult = {
   profiles: Map<string, BlogProfile>
   enrichmentStatus: AIEnrichmentStatus
+  canSummarizeWithAI: boolean
 }
 
 const FEED_PUBLIC_URL = 'https://kagi.com/api/v1/smallweb/feed/'
@@ -543,7 +544,6 @@ async function buildProfilesByDomainWithAI(entries: FeedEntry[]): Promise<Domain
 
   const profiles = new Map<string, BlogProfile>()
   let categorizedByAI = 0
-  let summarizedByAI = 0
 
   for (const [domain, signal] of grouped.entries()) {
     const localProfile =
@@ -580,32 +580,11 @@ async function buildProfilesByDomainWithAI(entries: FeedEntry[]): Promise<Domain
       profile = addFallbackReason(localProfile, 'local keyword classifier (AI categorizer unavailable)')
     }
 
-    if (canSummarizeWithAI) {
-      try {
-        const summary = await summarizeDomainWithAI(domain, signal, profile.category, profile.techTopics)
-        if (summary) {
-          summarizedByAI += 1
-          profile = {
-            ...profile,
-            overviewParagraph: summary,
-            whyLabel: `${profile.whyLabel} • Overview from Chrome Summarizer API`,
-          }
-        } else {
-          profile = {
-            ...profile,
-            whyLabel: `${profile.whyLabel} • Overview fallback: local paragraph generator`,
-          }
-        }
-      } catch {
-        profile = {
-          ...profile,
-          whyLabel: `${profile.whyLabel} • Overview fallback: local paragraph generator`,
-        }
-      }
-    } else if (!usedFallback) {
+    if (!canSummarizeWithAI && !usedFallback) {
       profile = {
         ...profile,
-        whyLabel: `${profile.whyLabel} • Overview fallback: local paragraph generator (AI summarizer unavailable)`,
+        whyLabel:
+          `${profile.whyLabel} • Overview is local for now (AI summarizer unavailable)`,
       }
     }
 
@@ -613,15 +592,15 @@ async function buildProfilesByDomainWithAI(entries: FeedEntry[]): Promise<Domain
   }
 
   const domainCount = grouped.size
-  const aiHits = categorizedByAI + summarizedByAI
+  const aiHits = categorizedByAI
   let enrichmentStatus: AIEnrichmentStatus = 'fallback-only'
 
   if (aiHits > 0) {
-    const maxHits = domainCount * 2
+    const maxHits = domainCount
     enrichmentStatus = aiHits === maxHits ? 'ai-enriched' : 'partially-enriched'
   }
 
-  return { profiles, enrichmentStatus }
+  return { profiles, enrichmentStatus, canSummarizeWithAI }
 }
 
 function formatDate(dateString: string): string {
@@ -643,6 +622,11 @@ function App() {
   const [loading, setLoading] = useState(true)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [enrichmentStatus, setEnrichmentStatus] = useState<AIEnrichmentStatus>('fallback-only')
+  const [domainSignals, setDomainSignals] = useState<Map<string, DomainSignal>>(new Map())
+  const [domainOverviewStatus, setDomainOverviewStatus] = useState<
+    Record<string, 'idle' | 'loading' | 'done' | 'error'>
+  >({})
+  const [canSummarizeOnDemand, setCanSummarizeOnDemand] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -659,6 +643,7 @@ function App() {
 
         const data = (await response.json()) as FeedResponse
         const result = await buildProfilesByDomainWithAI(data.entries)
+        const signalsByDomain = collectSignalsByDomain(data.entries)
         const profilesByDomain = result.profiles
         const parsedEntries = data.entries.map((entry) => {
           const domain = getDomainFromLink(entry.link)
@@ -672,6 +657,9 @@ function App() {
         })
         setEntries(parsedEntries)
         setEnrichmentStatus(result.enrichmentStatus)
+        setCanSummarizeOnDemand(result.canSummarizeWithAI)
+        setDomainSignals(signalsByDomain)
+        setDomainOverviewStatus({})
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
           return
@@ -692,6 +680,60 @@ function App() {
   }, [])
 
   const itemCountLabel = useMemo(() => `${entries.length} entries`, [entries])
+  const ensureOverviewForDomain = async (domain: string) => {
+    if (!canSummarizeOnDemand) return
+
+    const status = domainOverviewStatus[domain]
+    if (status === 'loading' || status === 'done') {
+      return
+    }
+
+    const signal = domainSignals.get(domain)
+    if (!signal) return
+
+    const seedEntry = entries.find((entry) => entry.blogProfile.domain === domain)
+    if (!seedEntry) return
+
+    setDomainOverviewStatus((prev) => ({ ...prev, [domain]: 'loading' }))
+    try {
+      const summary = await summarizeDomainWithAI(
+        domain,
+        signal,
+        seedEntry.blogProfile.category,
+        seedEntry.blogProfile.techTopics,
+      )
+
+      if (!summary) {
+        setDomainOverviewStatus((prev) => ({ ...prev, [domain]: 'error' }))
+        return
+      }
+
+      setEntries((prevEntries) =>
+        prevEntries.map((entry) => {
+          if (entry.blogProfile.domain !== domain) {
+            return entry
+          }
+
+          const aiOverviewMarker = 'Overview from Chrome Summarizer API (on demand)'
+          const nextWhyLabel = entry.blogProfile.whyLabel.includes(aiOverviewMarker)
+            ? entry.blogProfile.whyLabel
+            : `${entry.blogProfile.whyLabel} • ${aiOverviewMarker}`
+
+          return {
+            ...entry,
+            blogProfile: {
+              ...entry.blogProfile,
+              overviewParagraph: summary,
+              whyLabel: nextWhyLabel,
+            },
+          }
+        }),
+      )
+      setDomainOverviewStatus((prev) => ({ ...prev, [domain]: 'done' }))
+    } catch {
+      setDomainOverviewStatus((prev) => ({ ...prev, [domain]: 'error' }))
+    }
+  }
 
   return (
     <Layout className="app-layout">
@@ -705,10 +747,10 @@ function App() {
               loading
                 ? 'Checking Chrome Built-in AI availability.'
                 : enrichmentStatus === 'ai-enriched'
-                  ? 'Category and overview were generated with Chrome Built-in AI.'
+                  ? 'Categories are generated with Chrome Built-in AI. Overview paragraphs are generated on demand when you open a category popover.'
                   : enrichmentStatus === 'partially-enriched'
-                    ? 'Some domains used Chrome Built-in AI; others used local fallback.'
-                    : 'Chrome Built-in AI was unavailable, so local fallback was used.'
+                    ? 'Some domains used Chrome Built-in AI categories; others used local fallback. Overview paragraphs are generated on demand.'
+                    : 'Chrome Built-in AI categorization was unavailable, so local fallback was used.'
             }
           >
             <Tag color={loading ? 'processing' : ENRICHMENT_STATUS_COLORS[enrichmentStatus]}>
@@ -773,13 +815,25 @@ function App() {
                     <Space direction="vertical" size={8}>
                       <Space size={8} wrap>
                         <Text type="secondary">{formatDate(entry.updatedAt)}</Text>
+                        {(() => {
+                          const overviewStatus =
+                            domainOverviewStatus[entry.blogProfile.domain] ?? 'idle'
+
+                          return (
                         <Popover
                           title="Blog overview"
                           trigger={['hover', 'click']}
                           placement="top"
+                          onOpenChange={(open) => {
+                            if (open) {
+                              void ensureOverviewForDomain(entry.blogProfile.domain)
+                            }
+                          }}
                           content={
                             <Paragraph className="overview-popover-content">
-                              {entry.blogProfile.overviewParagraph}
+                              {overviewStatus === 'loading'
+                                ? 'Generating AI overview...'
+                                : entry.blogProfile.overviewParagraph}
                             </Paragraph>
                           }
                         >
@@ -787,6 +841,8 @@ function App() {
                             {CATEGORY_LABELS[entry.blogProfile.category]}
                           </Tag>
                         </Popover>
+                          )
+                        })()}
                         <Tooltip title={entry.blogProfile.whyLabel} placement="topLeft">
                           <Text className="why-label-trigger">Why this label?</Text>
                         </Tooltip>
