@@ -10,4 +10,13 @@ export default defineConfig({
       },
     }),
   ],
+  server: {
+    proxy: {
+      '/api/smallweb/feed/': {
+        target: 'https://kagi.com',
+        changeOrigin: true,
+        rewrite: () => '/api/v1/smallweb/feed/',
+      },
+    },
+  },
 })

@@ -12,7 +12,8 @@ type FeedEntry = {
   summary: string
 }
 
-const FEED_URL = 'https://kagi.com/api/v1/smallweb/feed/'
+const FEED_PUBLIC_URL = 'https://kagi.com/api/v1/smallweb/feed/'
+const FEED_API_PATH = '/api/smallweb/feed/'
 
 function extractTextContent(value: string): string {
   const html = new DOMParser().parseFromString(value, 'text/html')
@@ -82,7 +83,7 @@ function App() {
       setErrorMessage(null)
 
       try {
-        const response = await fetch(FEED_URL, { signal: controller.signal })
+        const response = await fetch(FEED_API_PATH, { signal: controller.signal })
         if (!response.ok) {
           throw new Error(`Feed request failed (${response.status}).`)
         }
@@ -124,8 +125,8 @@ function App() {
           <Card className="intro-card">
             <Space direction="vertical" size={4}>
               <Text className="feed-label">Source</Text>
-              <a href={FEED_URL} target="_blank" rel="noopener noreferrer">
-                {FEED_URL}
+              <a href={FEED_PUBLIC_URL} target="_blank" rel="noopener noreferrer">
+                {FEED_PUBLIC_URL}
               </a>
               <Text type="secondary">{itemCountLabel}</Text>
             </Space>
