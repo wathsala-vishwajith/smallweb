@@ -6,6 +6,7 @@ import {
   Empty,
   Layout,
   List,
+  Modal,
   Popover,
   Skeleton,
   Space,
@@ -682,6 +683,7 @@ function App() {
   const [warmupLoading, setWarmupLoading] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [aiEnrichingDomains, setAiEnrichingDomains] = useState<Set<string>>(new Set())
+  const [aboutModalOpen, setAboutModalOpen] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -953,8 +955,60 @@ function App() {
               Enable AI
             </Button>
           )}
+          <div style={{ flex: 1 }} />
+          <Tooltip title="About">
+            <Button
+              type="text"
+              shape="circle"
+              className="about-btn"
+              onClick={() => setAboutModalOpen(true)}
+              aria-label="About"
+              icon={
+                <svg viewBox="64 64 896 896" width="1em" height="1em" fill="currentColor">
+                  <path d="M512 64C264.6 64 64 264.6 64 512s200.6 448 448 448 448-200.6 448-448S759.4 64 512 64zm0 820c-205.4 0-372-166.6-372-372s166.6-372 372-372 372 166.6 372 372-166.6 372-372 372z" />
+                  <path d="M464 336a48 48 0 1 0 96 0 48 48 0 1 0-96 0zm72 112h-48c-4.4 0-8 3.6-8 8v272c0 4.4 3.6 8 8 8h48c4.4 0 8-3.6 8-8V456c0-4.4-3.6-8-8-8z" />
+                </svg>
+              }
+            />
+          </Tooltip>
         </Space>
       </Header>
+
+      <Modal
+        open={aboutModalOpen}
+        onCancel={() => setAboutModalOpen(false)}
+        footer={null}
+        title="About"
+        width={400}
+      >
+        <Space direction="vertical" size={20} style={{ width: '100%', paddingTop: 8 }}>
+          <Text strong style={{ fontSize: 16 }}>By: Wathsala Vishwajith</Text>
+          <Space direction="vertical" size={12}>
+            <a
+              href="https://github.com/wathsala-vishwajith/smallweb"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="about-modal-link"
+            >
+              <svg viewBox="64 64 896 896" width="1em" height="1em" fill="currentColor" className="about-modal-link-icon">
+                <path d="M511.6 76.3C264.3 76.2 64 276.4 64 523.5 64 718.9 189.3 885 363.8 946c23.5 5.9 19.9-10.8 19.9-22.2v-77.5c-135.7 15.9-141.2-73.9-150.3-88.9C215 726 171.5 718 184.5 703c30.9-15.9 62.4 4 98.9 57.9 26.4 37.1 77.9 31 103.4 24.9 5.4-24.3 19.7-47.4 38.3-61.9-152.9-27.2-214.5-119-214.5-228.7 0-49.5 16.3-95 48.3-131.7-20.4-60.5 1.9-112.3 4.9-120 58.1-5.2 118.5 41.6 123.2 45.3 33-8.9 70.7-13.6 112.9-13.6 42.4 0 80.2 4.9 113.5 13.9 11.3-8.6 67.3-48.8 121.3-43.9 2.9 7.7 24.7 58.3 5.5 118 32.4 36.8 48.9 82.7 48.9 132.3 0 109.8-61.9 201.9-215.1 228.7 38.7 31.9 61.7 79.4 61.7 132.5v96.9c0.5 9 0 17.9 15 17.9 177.1-59.7 304.6-227 304.6-424.1-.1-247.2-200.4-447.3-447.5-447.3z" />
+              </svg>
+              github.com/wathsala-vishwajith/smallweb
+            </a>
+            <a
+              href="https://www.linkedin.com/in/wathsala-vishwajith/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="about-modal-link"
+            >
+              <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" className="about-modal-link-icon">
+                <path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 0 1-2.063-2.065 2.064 2.064 0 1 1 2.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z" />
+              </svg>
+              linkedin.com/in/wathsala-vishwajith
+            </a>
+          </Space>
+        </Space>
+      </Modal>
 
       <Content className="app-content">
         <Space direction="vertical" size="large" className="app-stack">
