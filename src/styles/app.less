@@ -1,0 +1,75 @@
+@import './variables.less';
+
+body {
+  margin: 0;
+  background: @color-bg;
+  color: @color-text;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+.app-layout {
+  min-height: 100vh;
+  background: @color-bg;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  padding: 0 24px;
+  border-bottom: 1px solid @color-border;
+  background: @color-surface;
+}
+
+.app-title.ant-typography {
+  margin: 0;
+  color: @color-text;
+}
+
+.app-content {
+  width: min(1100px, calc(100vw - 2rem));
+  margin: 0 auto;
+  padding: 24px 0;
+}
+
+.app-stack {
+  width: 100%;
+}
+
+.intro-card,
+.entry-card {
+  border-color: @color-border;
+}
+
+.feed-label {
+  color: @color-text-muted;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 12px;
+}
+
+.feed-list .ant-list-item {
+  margin-bottom: 0;
+}
+
+.entry-card .ant-card-head-title a {
+  color: @color-primary;
+}
+
+.entry-card .ant-card-head-title a:hover {
+  color: @color-primary;
+  text-decoration: underline;
+}
+
+.entry-summary.ant-typography {
+  margin-bottom: 0;
+  color: @color-text-muted;
+}
+
+.centered-state {
+  display: flex;
+  justify-content: center;
+  padding: 20px 0 8px;
+}
