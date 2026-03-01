@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: smallweb
+    env: native
+    buildCommand: corepack enable && cd frontend && pnpm install && pnpm build && cd .. && cd backend && go mod tidy && go build -o ../server .
+    startCommand: ./server

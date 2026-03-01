@@ -9,11 +9,18 @@ type FeedEntry = {
   title: string
   link: string
   updatedAt: string
+  publishedAt: string
   summary: string
 }
 
+type FeedResponse = {
+  sourceUrl: string
+  updatedAt: string
+  entries: FeedEntry[]
+}
+
 const FEED_PUBLIC_URL = 'https://kagi.com/api/v1/smallweb/feed/'
-const FEED_API_PATH = '/api/smallweb/feed/'
+const FEED_API_PATH = '/api/smallweb/feed'
 
 function extractTextContent(value: string): string {
   const html = new DOMParser().parseFromString(value, 'text/html')
@@ -23,37 +30,6 @@ function extractTextContent(value: string): string {
 
 function extractSummary(summaryRaw: string): string {
   return extractTextContent(summaryRaw).slice(0, 360)
-}
-
-function getNodeText(parent: Element, selector: string): string {
-  return parent.getElementsByTagName(selector)[0]?.textContent?.trim() ?? ''
-}
-
-function parseFeed(xmlText: string): FeedEntry[] {
-  const xml = new DOMParser().parseFromString(xmlText, 'application/xml')
-  const parserError = xml.getElementsByTagName('parsererror')[0]
-  if (parserError) {
-    throw new Error('Unable to parse feed response.')
-  }
-
-  return Array.from(xml.getElementsByTagName('entry')).map((entry) => {
-    const title = getNodeText(entry, 'title') || 'Untitled'
-    const link =
-      entry.getElementsByTagName('link')[0]?.getAttribute('href') ||
-      getNodeText(entry, 'id') ||
-      '#'
-    const updatedAt =
-      getNodeText(entry, 'updated') || getNodeText(entry, 'published')
-    const summaryRaw = getNodeText(entry, 'summary')
-
-    return {
-      id: getNodeText(entry, 'id') || link,
-      title,
-      link,
-      updatedAt,
-      summary: extractSummary(summaryRaw),
-    }
-  })
 }
 
 function formatDate(dateString: string): string {
@@ -88,8 +64,11 @@ function App() {
           throw new Error(`Feed request failed (${response.status}).`)
         }
 
-        const xml = await response.text()
-        const parsedEntries = parseFeed(xml)
+        const data = (await response.json()) as FeedResponse
+        const parsedEntries = data.entries.map((entry) => ({
+          ...entry,
+          summary: extractSummary(entry.summary),
+        }))
         setEntries(parsedEntries)
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
